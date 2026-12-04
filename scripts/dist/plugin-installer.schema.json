@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PLUR1BUS installer report (plur1bus.plugin-installer/1)",
+  "type": "object",
+  "required": ["schema", "ok", "exitCode", "steps"],
+  "properties": {
+    "schema": { "const": "plur1bus.plugin-installer/1" },
+    "ok": { "type": "boolean" },
+    "exitCode": { "enum": [0, 1, 2, 3, 4] },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "detail"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "enum": ["ok", "failed", "skipped", "warn", "planned", "info", "handover"] },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "reminderModel": {
+      "type": "object",
+      "required": ["status", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["planned", "ok", "skipped", "failed"] },
+        "model": { "enum": ["d1-2b", "kev-4b", null] },
+        "reason": { "type": "string" },
+        "commands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      }
+    }
+  }
+}

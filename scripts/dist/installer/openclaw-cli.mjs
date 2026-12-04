@@ -129,7 +129,13 @@ function parseJson(text) {
 function parseJsonDoc(text) {
   const whole = parseJson(String(text ?? "").trim());
   if (whole !== null) return whole;
-  const line = String(text ?? "").split(/\r?\n/).map((l) => l.trim()).reverse().find((l) => l.startsWith("{"));
+  const lines = String(text ?? "").trimEnd().split(/\r?\n/);
+  const start = lines.findLastIndex((line) => line.startsWith("{"));
+  if (start >= 0) {
+    const pretty = parseJson(lines.slice(start).join("\n"));
+    if (pretty !== null) return pretty;
+  }
+  const line = lines.map((l) => l.trim()).findLast((l) => l.startsWith("{"));
   return line ? parseJson(line) : null;
 }
 
@@ -293,6 +299,12 @@ export function createOpenclawCli({ bin, env, run = defaultRun, timeoutMs = 300_
       return stopped
         ? { running: false, confirmed: false, detail: `rpc ${kind ?? "failed"}, port ${port ?? "unknown"}` }
         : { running: true, confirmed: false, detail: `rpc not ok (${kind ?? "no failure kind"}), port ${port ?? "unknown"}; assuming it runs` };
+    },
+    async reminderDecision(args) {
+      // `download --wait` polls for up to 2 h 5 min, with 30 s RPC deadlines.
+      const limit = args[0] === "download" ? 130 * 60_000 : 60_000;
+      const r = await call(["plur1bus", "decision", ...args], limit);
+      return { ...r, result: parseJsonDoc(r.stdout) };
     },
     async selftest({ downloadModels = false, stateDir } = {}) {
       const r = await call(["plur1bus", "selftest", "--json", ...(stateDir ? ["--state-dir", stateDir] : []), ...(downloadModels ? ["--download-models"] : [])], downloadModels ? 3_600_000 : 900_000);

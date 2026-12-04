@@ -25,10 +25,11 @@ The OpenClaw behaviour the installer relies on is recorded in
 8. [Update, rollback and resume](#update-rollback-and-resume)
 9. [Uninstall and purge](#uninstall-and-purge)
 10. [Adopting an rsync deploy (legacy)](#adopting-an-rsync-deploy-legacy)
-11. [The licence gate](#the-licence-gate)
-12. [The selftest](#the-selftest)
-13. [Privacy: what is read, written and snapshotted](#privacy-what-is-read-written-and-snapshotted)
-14. [Hermes host mode (HM2)](#hermes-host-mode-hm2)
+11. [The licence gate](#the-licence-gate-and-embedding-model-selection)
+12. [Local reminder detection](#local-reminder-detection)
+13. [The selftest](#the-selftest)
+14. [Privacy: what is read, written and snapshotted](#privacy-what-is-read-written-and-snapshotted)
+15. [Hermes host mode (HM2)](#hermes-host-mode-hm2)
 
 ## Targets
 
@@ -122,8 +123,8 @@ the default is `stable`.
 
 ## What the installer does
 
-`install` (a fresh install), in this order. Any failure after the first change
-rolls back and exits 1 (4 if the rollback itself fails).
+`install` (a fresh install), in this order. Failures while installing or verifying
+the plugin roll back and exit 1 (4 if the rollback itself fails).
 
 1. **Feed.** Loads the feed. With `--feed-file` (what the bootstraps pass) the
    signature was verified by the bootstrap; run directly, the installer
@@ -162,7 +163,7 @@ rolls back and exits 1 (4 if the rollback itself fails).
    at `<state>/extensions/memory-lancedb-namespaced` without an install record
    is an rsync deploy: exit 2 `legacy-deploy`, naming `--adopt-legacy`.
    `install` never overwrites an existing install.
-7. **Licence gate**, before any change, see [below](#the-licence-gate).
+7. **Licence gate**, before any change, see [below](#the-licence-gate-and-embedding-model-selection).
 8. **Install.** `openclaw plugins install <locator> [--pin | --force
    --accept-capabilities]`. Tarball and offline sources are installed from a
    verified copy kept at `<stateDir>/plur1bus-installer/artefacts/<version>.tgz`
@@ -201,10 +202,13 @@ rolls back and exits 1 (4 if the rollback itself fails).
     memory-lancedb-namespaced --force`, restores the previous memory slot. If
     that fails the report prints the exact commands to run and the exit code
     is 4.
+13. **Local reminder detection.** Once installation and verification succeed,
+    the installer can prepare an optional Decision model through the running
+    Gateway. See [Local reminder detection](#local-reminder-detection).
 
 With `--dry-run` the run stops after the checks and prints the plan (`plan`
 lines); it changes nothing. With `--json` one `plur1bus.plugin-installer/1`
-document goes to stdout and the human lines to stderr.
+document goes to stdout and the human lines to stderr. See the [report schema](../scripts/dist/plugin-installer.schema.json).
 
 Restart the Gateway afterwards (`openclaw gateway restart`); with a running
 Gateway, OpenClaw applies the install live.
@@ -220,8 +224,10 @@ Gateway, OpenClaw applies the install live.
 | `--feed <url>` | Signed plugin feed. Default `https://updates.plur1bus.app/plugin/stable.json`. Works only when you run the installer bundle directly; the bootstraps always pass `--feed-file`, so through the one-liner use `PLUR1BUS_PLUGIN_FEED`. |
 | `--feed-file <path>` | A feed the bootstrap already verified. Exclusive with `--feed`. |
 | `--model <name>` | Local embedding model: `gemma2` (EmbeddingGemma 2, recommended, Apache-2.0), `e5` (Multilingual E5 Small, MIT), or `jina` (Jina v5 Nano, CC BY-NC 4.0). |
-| `--accept-nc-licence` | Accept CC BY-NC 4.0 for Jina v5 Text Nano ([licence gate](#the-licence-gate)). |
-| `--non-interactive` | Never prompt; the licence defaults to E5-small unless `--model` is given. |
+| `--accept-nc-licence` | Accept CC BY-NC 4.0 for Jina v5 Text Nano ([licence gate](#the-licence-gate-and-embedding-model-selection)). |
+| `--reminder-model d1-2b\|kev-4b\|none` | Prepare and activate a local model for reminder detection on OpenClaw. `none` skips the step. |
+| `--accept-lfm-licence` | Accept LFM Open License v1.0 for the d1-2B reminder model. |
+| `--non-interactive` | Never prompt. The embedding licence defaults to E5-small unless `--model` is given. Reminder setup requires `--reminder-model`. |
 | `--download-models` | Let the selftest download the embedding model. |
 | `--update` | Update a tracked install (snapshot first, automatic rollback). |
 | `--uninstall [--purge]` | Uninstall; `--purge` also deletes the store, the snapshots and the model cache. |
@@ -260,6 +266,7 @@ Identical for the bootstraps and the installer.
 | `PLUR1BUS_PLUGIN_CHANNEL` | Bootstraps: release channel `^[a-z0-9-]+$`, default `stable`. |
 | `PLUR1BUS_PLUGIN_FEED` | Bootstraps: feed URL, `{channel}` is replaced, **https only**. A supported mirror override that needs no test flag, because the feed signature is still verified with the key built into the script. The `.ps1` forwards it into a WSL distro. The installer bundle run directly honours it too when `--feed` is not given (use it instead of `--feed` for a mirror URL that carries a token: argv is visible in `ps`). |
 | `PLUR1BUS_ACCEPT_NONCOMMERCIAL_LICENSE=1` | Same as `--accept-nc-licence`. |
+| `PLUR1BUS_ACCEPT_LFM_LICENSE=1` | Same as `--accept-lfm-licence`. Passed into the selected WSL distro by the PowerShell bootstrap. |
 | `OPENCLAW_STATE_DIR`, `OPENCLAW_PROFILE`, `OPENCLAW_HOME`, `OPENCLAW_CONFIG_READONLY`, `OPENCLAW_NIX_MODE` | OpenClaw's own, honoured as OpenClaw honours them. |
 
 **Test seams**, honoured only with `PLUR1BUS_PLUGIN_INSTALLER_TEST=1` and
@@ -400,7 +407,7 @@ resets a memory slot the plugin owned to `memory-core`), then restores the slot
 the installer found before its first install if that was not `memory-core`.
 The store, the snapshots, the model cache and the vault are **kept**.
 
-`--uninstall --purge` additionally deletes the store, the Node snapshots
+`--uninstall --purge` additionally deletes the store (including `<baseDbPath>/_local-decision/`), the Node snapshots
 (`<stateDir>/memory/.snapshots/plur1bus-*`, never the legacy `*.tar.gz`), the
 `.pre-restore-*` copies beside the store and the plugin's model cache
 (`${OPENCLAW_HOME}/models/plur1bus`, where the plugin resolves it, `~/.openclaw/models/plur1bus` by default; a `models` folder under `OPENCLAW_STATE_DIR` is not touched; a custom `embedding.local.cacheDir` is not purged either, because the installer does not read that key — delete it by hand if you set one). It lists exactly what it will delete, then asks
@@ -478,6 +485,57 @@ Multilingual E5 Small (`intfloat/multilingual-e5-small`, profile `e5-multilingua
 - An existing embedding choice wins: existing installations are preserved as-is and never converted automatically; a manual switch requires deliberate operator migration and re-embedding (~350 MB download for q8).
 - Allowed OpenClaw embedding adapter IDs: `plur1bus-embeddinggemma-2`, `plur1bus-openai`, `plur1bus-openai-compatible`, `plur1bus-e5-small`.
 
+## Local reminder detection
+
+OpenClaw plugin 7.21.22 or newer can use a local Decision model for reminder detection.
+With a TypeSafe key (`TYPESAFE_API_KEY`) the plugin can use Jev in automatic mode.
+On a fresh interactive install, the installer offers the models after verification.
+The default is **Not now**. If the installer sees `TYPESAFE_API_KEY` in its environment,
+it skips the offer. An explicit `--reminder-model` still applies.
+
+| Model | Download | Runtime on 6 CPU threads | Licence |
+|---|---:|---|---|
+| `d1-2b` (recommended) | 1.1 GB | About 10 s per message, plus about 20 s for an appointment | [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-2B-GGUF/blob/4a181094d1b6addfaa3a0956f78e7ab2aa406a0c/LICENSE). Commercial use is permitted only below 10 million USD in annual revenue. |
+| `kev-4b` | 3 GB | About five times slower than d1-2B | Apache-2.0 |
+
+The plugin also downloads the matching llama.cpp archive (up to 26 MB). The installer
+checks for 1.3 GB of free space for d1-2B or 3.2 GB for Kev-4B in the OpenClaw
+state directory. The running Gateway performs the download and checks the pinned
+sizes and SHA-256 checksums. `--offline <tgz>` selects a local plugin tarball.
+If you request a reminder model as well, the Gateway can still download its files.
+
+In unattended mode or on update, supply `--reminder-model` explicitly. d1-2B
+requires `--accept-lfm-licence` or `PLUR1BUS_ACCEPT_LFM_LICENSE=1` when there is
+no prompt. Kev-4B needs no licence flag. `--dry-run` prints the plan without
+calling `decision` or downloading model files. Hermes does not offer this step.
+
+```sh
+curl -fsSL https://plur1bus.app/install-plugin.sh | sh -s -- --non-interactive --reminder-model d1-2b --accept-lfm-licence
+```
+
+If setup is skipped or fails, the verified plugin stays installed. Start the
+Gateway if it is stopped. Restart it if it still runs an older plugin. In the
+PLUR1BUS dashboard, open **Reminder-Erkennung**, download the model, then select
+the local model and apply when it is ready. The CLI works against the same
+profile and state directory. Status needs `operator.read`, and changes need
+`operator.write`.
+
+```sh
+openclaw plur1bus decision status
+openclaw plur1bus decision download --model d1-2b --accept-license --wait
+openclaw plur1bus decision switch --mode local --model d1-2b
+```
+
+For Kev-4B, use `--model kev-4b` in both commands and omit `--accept-license`.
+To retry using the installer on an up-to-date plugin, pass `--update` and the
+explicit model flags again.
+
+When the installer reports this step, `--json` includes `reminderModel` with
+`status` (`planned`, `ok`, `skipped` or `failed`) and `model` (the selected ID or
+`null`). Skips and failures include a `reason`. When a selected model can be
+retried, `commands` lists the three CLI commands. The plugin installation's
+`ok` and `exitCode` still reflect the outcome of the installation itself.
+
 ## The selftest
 
 `openclaw plur1bus selftest [--json]` is a plugin command; the installer runs it
@@ -496,12 +554,14 @@ documented in the plugin repository:
   `…config.modelPreparation.profile`, `…config.reranker.enabled`,
   `…config.reranker.provider`, and two non-secret booleans read only to restore
   them on a rollback (`…config.modelPreparation.acceptNonCommercialLicense`,
-  `…hooks.allowConversationAccess`). It writes only through `openclaw config
-  set`, only the keys listed in step 9.
+  `…hooks.allowConversationAccess`). The installer writes the keys in step 9
+  through `openclaw config set`. The optional `decision switch` command lets
+  the plugin change its reminder settings through the Gateway.
 - Nothing talks to ClawHub, npm or the Gateway except through the `openclaw`
   CLI. The scripts download only the feed, its signature, the installer
   bundle, the bootstraps and (default tarball source) the release tarball named
-  by the signed feed; `--offline` downloads nothing.
+  by the signed feed. `--offline` supplies the plugin tarball locally. Opting
+  into a reminder model can trigger a separate download from the running Gateway.
 - Output redaction (audit K6 M-1, M-2, M-4). Every URL the installer prints or
   puts into `--json` is shown as `scheme://host/…/<file>#h=<8 hex>`: userinfo,
   query and path segments are dropped, so a mirror token never reaches a CI log.
@@ -644,7 +704,8 @@ Exit 1, or 4 with the manual steps.
 | `--accept-nc-licence`, `--non-interactive`, `--dry-run`, `--json`, `--lang` | as for OpenClaw |
 
 OpenClaw-only flags (`--source`, `--offline`, `--state-dir`, `--profile`,
-`--download-models`, `--adopt-legacy`) are refused with `--host hermes`, and the
+`--download-models`, `--adopt-legacy`, `--model`, `--embedding-model`,
+`--reminder-model`, `--accept-lfm-licence`) are refused with `--host hermes`, and the
 Hermes flags with OpenClaw (exit 1).
 
 Exit codes are the installer's: `0` ok, `1` failed (rolled back or nothing

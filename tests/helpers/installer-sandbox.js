@@ -250,6 +250,39 @@ if (args[0] === "gateway" && args[1] === "status") {
   done(0);
 }
 
+if (args[0] === "plur1bus" && args[1] === "decision") {
+  if (scenario.decisionUnavailable) {
+    err("error: unknown command 'decision'\n");
+    done(1);
+  }
+  if (!scenario.gatewayRunning) {
+    err("gateway closed (1006 abnormal closure)\n");
+    done(1);
+  }
+  const [operation, ...options] = args.slice(2);
+  const model = options[1];
+  if (operation === "status" && options.length === 0) {
+    const models = ["d1-2b", "kev-4b"].map((id) => ({ id, state: "missing" }));
+    out("[plugins] TEST ONLY loaded plur1bus\n");
+    out(JSON.stringify({ supported: true, writable: true, enabled: true, mode: "auto", route: "parser", selectedModel: "d1-2b", activeModel: null, threads: 6, typesafeAvailable: false, customConfigured: false, models }, null, 2));
+    done(0);
+  }
+  const downloadOptions = ["--model", model, ...(model === "d1-2b" ? ["--accept-license"] : []), "--wait"];
+  if (operation === "download" && ["d1-2b", "kev-4b"].includes(model) && JSON.stringify(options) === JSON.stringify(downloadOptions)) {
+    const ok = !scenario.decisionDownloadFails;
+    out(JSON.stringify({ ok, model: { id: model, state: ok ? "ready" : "failed" } }, null, 2));
+    done(ok ? 0 : 1);
+  }
+  if (operation === "switch" && options.length === 4 && options[0] === "--mode" && options[1] === "local"
+      && options[2] === "--model" && ["d1-2b", "kev-4b"].includes(options[3])) {
+    const ok = !scenario.decisionSwitchFails;
+    out(JSON.stringify({ ok, code: ok ? "switched" : "config_write_unavailable" }, null, 2));
+    done(ok ? 0 : 1);
+  }
+  err("decision shim: unexpected arguments " + JSON.stringify(args) + "\n");
+  done(2);
+}
+
 if (args[0] === "plur1bus" && args[1] === "selftest") {
   const report = scenario.selftest ?? {
     schema: "plur1bus.selftest/1", ok: true, pluginVersion: state.version, node: "24.21.0", target: "linux-x64",

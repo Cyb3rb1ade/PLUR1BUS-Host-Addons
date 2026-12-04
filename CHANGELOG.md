@@ -5,6 +5,14 @@ Dieses Repository hat eine eigene Versionslinie (beginnend bei 0.1.0), unabhäng
 Installer installiert. Die Einträge von 0.1.0 stammen aus dem Abschnitt `[7.19.0]` des Plugin-Changelogs
 (HM1: Distribution für OpenClaw, HM2: Hermes-Hostmodus).
 
+## [Unreleased]
+
+- Der OpenClaw-Installer bietet nach erfolgreicher Prüfung optional d1-2B oder
+  Kev-4B für die Reminder-Erkennung an. `--reminder-model` wählt das Modell,
+  `--accept-lfm-licence` bestätigt die Lizenz für d1-2B. Der laufende Gateway
+  lädt und prüft das Modell. Fehler in diesem Schritt erscheinen im Text- und
+  JSON-Bericht, die Plugin-Installation bleibt bestehen.
+
 ## [0.1.0] — unreleased
 
 ### Datenschutz (Installer)

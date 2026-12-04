@@ -155,7 +155,7 @@ process.exit(Number(process.env.FAKE_INSTALLER_EXIT || 0));
 const WSL_SHIM = `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const sc = JSON.parse(readFileSync(process.env.WSL_SHIM_SCENARIO, "utf8"));
 const args = process.argv.slice(2);
-appendFileSync(sc.log, JSON.stringify({ argv: args, WSL_UTF8: process.env.WSL_UTF8 ?? null, WSLENV: process.env.WSLENV ?? null }) + "\\n");
+appendFileSync(sc.log, JSON.stringify({ argv: args, WSL_UTF8: process.env.WSL_UTF8 ?? null, WSLENV: process.env.WSLENV ?? null, acceptLfm: process.env.PLUR1BUS_ACCEPT_LFM_LICENSE ?? null }) + "\\n");
 const utf16 = (s) => process.stdout.write(Buffer.from(s, "utf16le"));
 // \`-l -q --running\` lists running distros only (none: a message and a non-zero exit, like some WSL builds);
 // \`-l -q\` lists all. \`-l -v\` (locale-dependent state column) is deliberately unsupported (T7-b).
@@ -458,12 +458,13 @@ describe("install-plugin.ps1", { skip: PS_SKIP }, () => {
       });
 
       it("wsl:<d> pipes the verified sh with the resolved version and a translated --offline path", () => {
-        const c = makePsCase({ shell, native: false, distros: [{ name: UBUNTU, running: true, openclaw: true }] });
-        const r = c.run(["-Target", `wsl:${UBUNTU}`, "--offline", "C:\\TEST ONLY\\p.tgz", "--json"]);
+        const c = makePsCase({ shell, native: false, distros: [{ name: UBUNTU, running: true, openclaw: true }],
+          extraEnv: { PLUR1BUS_ACCEPT_LFM_LICENSE: "1" } });
+        const r = c.run(["-Target", `wsl:${UBUNTU}`, "--offline", "C:\\TEST ONLY\\p.tgz", "--json", "--reminder-model", "d1-2b"]);
         assert.equal(r.code, 0, r.out);
         const sh = c.wslCalls().find((e) => e.argv.includes("-s"));
         assert.ok(sh, JSON.stringify(c.wslCalls()));
-        assert.deepEqual(sh.argv, ["-d", UBUNTU, "-e", "sh", "-s", "--", "--version", "7.16.11", "--offline", "/mnt/c/TEST ONLY/p.tgz", "--json"]);
+        assert.deepEqual(sh.argv, ["-d", UBUNTU, "-e", "sh", "-s", "--", "--version", "7.16.11", "--offline", "/mnt/c/TEST ONLY/p.tgz", "--json", "--reminder-model", "d1-2b"]);
         // Windows PowerShell 5.1 used to prepend the console encoding's UTF-8 preamble (CI byte check, ci.yml).
         assert.notDeepEqual([...c.wslStdin().subarray(0, 3)], [0xef, 0xbb, 0xbf], "no BOM reaches sh");
         assert.deepEqual(c.wslStdin(), c.shBytes, "stdin is the feed's bootstrap.sh, byte for byte");
@@ -471,6 +472,8 @@ describe("install-plugin.ps1", { skip: PS_SKIP }, () => {
         assert.equal(c.installer(), null, "nothing runs natively");
 
         assert.match(sh.WSLENV ?? "", /PLUR1BUS_PLUGIN_CHANNEL\/u/);
+        assert.match(sh.WSLENV ?? "", /PLUR1BUS_ACCEPT_LFM_LICENSE\/u/);
+        assert.equal(sh.acceptLfm, "1");
 
         // `-Target:<v>`, `--version=<v>`, and `--offline=C:\...` (which `-File` splits at the colon).
         const forms = makePsCase({ shell, native: false, distros: [{ name: UBUNTU, running: true, openclaw: true }] });

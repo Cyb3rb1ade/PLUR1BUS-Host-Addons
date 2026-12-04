@@ -36,6 +36,7 @@ import { isReadonlyRefusal, PLUGIN_ID, failureSummary } from "./openclaw-cli.mjs
 import { EXIT, Stop } from "./report.mjs";
 import { writeState } from "./state.mjs";
 import { selftestForcedToFail, verifyInstall } from "./verify.mjs";
+import { runReminderModel } from "./reminder-model.mjs";
 import { keepArtefact, keptArtefact, pruneArtefacts } from "./artefacts.mjs";
 import { ensurePrivateDir, rmTree, writeFileAtomic } from "./fsutil.mjs";
 
@@ -372,12 +373,10 @@ export async function runUpdate(ctx) {
   } catch {
     throw new Stop(EXIT.FAILED, "update", `cannot compare the installed version ${JSON.stringify(installed)} with ${target}; nothing was changed`);
   }
-  if (cmp === 0) {
-    report.step("update", "ok", `up-to-date: ${PACKAGE_NAME}@${installed}`);
-    return report.finish(EXIT.OK);
-  }
-  if (cmp > 0) {
-    report.step("update", "skipped", `the installed ${installed} is newer than the feed's ${target}; nothing to do`);
+  if (cmp >= 0) {
+    if (cmp === 0) report.step("update", "ok", `up-to-date: ${PACKAGE_NAME}@${installed}`);
+    else report.step("update", "skipped", `the installed ${installed} is newer than the feed's ${target}; nothing to update`);
+    await runReminderModel(ctx);
     return report.finish(EXIT.OK);
   }
 
@@ -397,6 +396,7 @@ export async function runUpdate(ctx) {
   if (flags["dry-run"]) {
     report.step("snapshot", "planned", `store at ${ctx.baseDbPath} → ${join(stateDir, "memory", ".snapshots")} (pre-${target})`);
     report.step("update", "planned", `openclaw plugins install <${source} ${target}> --force --accept-capabilities`);
+    await runReminderModel(ctx);
     return report.finish(EXIT.OK);
   }
 
@@ -536,6 +536,7 @@ async function applyUpdate(ctx, plan, from) {
     }
     if (plan.progress.snapshotId) report.note(`The pre-update snapshot ${plan.progress.snapshotId} is kept (the newest 5 are kept).`);
     report.note(`Updated ${PACKAGE_NAME} ${prev} → ${target}. Restart the Gateway to load it: \`openclaw gateway restart\`.`);
+    await runReminderModel(ctx);
     return report.finish(EXIT.OK);
   }
 
