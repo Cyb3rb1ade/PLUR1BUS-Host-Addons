@@ -688,10 +688,11 @@ try {
       $outArgs[$k] = $linPath
     }
 
-    # The channel (and a mirror feed URL) reach the distro's run through WSLENV.
+    # Pass the channel, mirror URL and explicit LFM consent to the distro through WSLENV.
     $env:PLUR1BUS_PLUGIN_CHANNEL = $channel
     $share = @('PLUR1BUS_PLUGIN_CHANNEL/u')
     if (-not [string]::IsNullOrEmpty($env:PLUR1BUS_PLUGIN_FEED)) { $share += 'PLUR1BUS_PLUGIN_FEED/u' }
+    if ($script:HostName -eq 'openclaw' -and $env:PLUR1BUS_ACCEPT_LFM_LICENSE -eq '1') { $share += 'PLUR1BUS_ACCEPT_LFM_LICENSE/u' }
     $wslEnv = @()
     if (-not [string]::IsNullOrEmpty($env:WSLENV)) { $wslEnv = @($env:WSLENV -split ':' | Where-Object { $_ -ne '' }) }
     foreach ($s in $share) {

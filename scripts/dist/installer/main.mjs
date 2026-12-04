@@ -40,6 +40,7 @@ import { detectOpenclaw } from "./detect.mjs";
 import { PROFILE_MODELS, resolveLicence } from "./licence.mjs";
 import { createOpenclawCli, defaultRun, isReadonlyRefusal, PLUGIN_ID, failureSummary } from "./openclaw-cli.mjs";
 import { createReport, EXIT, Stop } from "./report.mjs";
+import { REMINDER_MODELS, runReminderModel } from "./reminder-model.mjs";
 import { setVerbose, urlCarriesSecretShape } from "./redact.mjs";
 import { readState, writeState } from "./state.mjs";
 import { selftestForcedToFail, verifyInstall } from "./verify.mjs";
@@ -79,6 +80,10 @@ memory provider and its local sidecar into Hermes (--host hermes).
   --model <name>             local embedding model: gemma2 (EmbeddingGemma 2, recommended, Apache-2.0),
                              e5 (Multilingual E5 Small, MIT), or jina (Jina v5 Nano, CC BY-NC 4.0)
   --accept-nc-licence        accept CC BY-NC 4.0 for Jina v5 Text Nano (also PLUR1BUS_ACCEPT_NONCOMMERCIAL_LICENSE=1)
+  --reminder-model d1-2b|kev-4b|none
+                             prepare and activate a reminder model (OpenClaw plugin 7.21.22 or newer);
+                             updates and unattended installs require an explicit choice
+  --accept-lfm-licence       accept LFM Open License v1.0 for d1-2B (also PLUR1BUS_ACCEPT_LFM_LICENSE=1)
   --non-interactive          never prompt (licence defaults to E5-small unless --model is given)
   --download-models          let the selftest download the embedding model
   --update                   update a tracked install (store snapshot first, automatic rollback)
@@ -117,6 +122,8 @@ const OPTIONS = {
   model: { type: "string" },
   "embedding-model": { type: "string" },
   "accept-nc-licence": { type: "boolean", default: false },
+  "reminder-model": { type: "string" },
+  "accept-lfm-licence": { type: "boolean", default: false },
   "non-interactive": { type: "boolean", default: false },
   "download-models": { type: "boolean", default: false },
   update: { type: "boolean", default: false },
@@ -140,7 +147,7 @@ const OPTIONS = {
 };
 
 const HERMES_ONLY = ["hermes-profile", "hermes-home", "replace-provider"];
-const OPENCLAW_ONLY = ["source", "offline", "state-dir", "profile", "download-models", "adopt-legacy", "model", "embedding-model"];
+const OPENCLAW_ONLY = ["source", "offline", "state-dir", "profile", "download-models", "adopt-legacy", "model", "embedding-model", "reminder-model", "accept-lfm-licence"];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
@@ -301,6 +308,10 @@ async function install(ctx) {
   const foreign = (values.host === "hermes" ? OPENCLAW_ONLY : HERMES_ONLY).filter((k) => values[k] !== undefined && values[k] !== false);
   if (foreign.length) throw new Stop(EXIT.FAILED, "args", `${foreign.map((k) => `--${k}`).join(", ")} ${foreign.length === 1 ? "does" : "do"} not apply to --host ${values.host}`);
   if (values.source !== undefined && !["clawhub", "npm"].includes(values.source)) throw new Stop(EXIT.FAILED, "args", `unknown --source ${JSON.stringify(values.source)} (clawhub|npm)`);
+  const reminder = values["reminder-model"];
+  if (reminder !== undefined && reminder !== "none" && !Object.hasOwn(REMINDER_MODELS, reminder)) {
+    throw new Stop(EXIT.FAILED, "args", `unknown --reminder-model ${JSON.stringify(reminder)} (d1-2b|kev-4b|none)`);
+  }
   const lang = values.lang ?? (/^de([_.-]|$)/i.test(env.LC_ALL || env.LC_MESSAGES || env.LANG || "") ? "de" : "en");
   if (!["de", "en"].includes(lang)) throw new Stop(EXIT.FAILED, "args", `unknown --lang ${JSON.stringify(values.lang)} (de|en)`);
   if (values.feed && values["feed-file"]) throw new Stop(EXIT.FAILED, "args", "--feed and --feed-file are exclusive");
@@ -377,6 +388,7 @@ async function install(ctx) {
   if (testMode && env.PLUR1BUS_PLUGIN_TEST_FREE_BYTES !== undefined && !(Number.isFinite(seamFree) && seamFree >= 0)) {
     throw new Stop(EXIT.FAILED, "args", `PLUR1BUS_PLUGIN_TEST_FREE_BYTES must be a non-negative number of bytes, got ${JSON.stringify(env.PLUR1BUS_PLUGIN_TEST_FREE_BYTES)}`);
   }
+  const readStateFreeBytes = () => Number.isFinite(seamFree) ? seamFree : freeBytesAt(det.stateDir, statfs);
   if (mode === "uninstall" && !release) {
     // uninstalling needs neither the feed nor disk space, only a writable, valid config
     const cfg = [
@@ -395,8 +407,7 @@ async function install(ctx) {
     nodeVersion: det.node.version,
     target,
     release,
-    // test seam (PLUR1BUS_PLUGIN_INSTALLER_TEST=1 only): a fixed free-space figure for subprocess tests
-    freeBytes: Number.isFinite(seamFree) ? seamFree : freeBytesAt(det.stateDir, statfs),
+    freeBytes: readStateFreeBytes(),
     readonlyConfig,
     configValid: validation.ok,
     baseDbPath,
@@ -433,7 +444,7 @@ async function install(ctx) {
   } catch (err) {
     throw new Stop(EXIT.FAILED, "state", `${err.message}; check the file and move it aside to continue; nothing was changed`);
   }
-  const shared = { ...ctx, cli, det, stateDir: det.stateDir, baseDbPath, feed, release, flags: values, state, childEnv, testMode, tgz, lang, source };
+  const shared = { ...ctx, cli, det, stateDir: det.stateDir, baseDbPath, feed, release, flags: values, state, childEnv, testMode, tgz, lang, source, readStateFreeBytes };
   const interrupted = state?.inProgress ?? null;
   if (values.rollback && !interrupted) throw new Stop(EXIT.FAILED, "rollback", "nothing to roll back: no interrupted installer run was found; nothing was changed");
   if (interrupted) {
@@ -524,6 +535,7 @@ async function install(ctx) {
     report.step("install", "planned", `openclaw plugins install ${locatorFor(source === "tarball" ? release.tarball.url : tgz)}`);
     if (licence) report.step("licence", "planned", `${licence.profile}${licence.acceptNonCommercialLicense ? " (CC BY-NC 4.0 accepted)" : ""}`);
     report.step("slot", "planned", `${SLOT} = ${PLUGIN_ID}; conversation access for capture and recall enabled`);
+    await runReminderModel(shared, { offer: true });
     return report.finish(EXIT.OK);
   }
 
@@ -535,6 +547,7 @@ async function install(ctx) {
 
   // ── the feed's tarball when no ClawPack digest can verify ClawHub (T5-a, T5-f) ──
   let tmpDir = null;
+  let code;
   try {
     if (source === "tarball") {
       const bytes = await fetchBytes(release.tarball.url, { testMode, fetchImpl });
@@ -553,10 +566,13 @@ async function install(ctx) {
         throw new Stop(EXIT.FAILED, "artefact", `${err?.message ?? err}; nothing was changed`);
       }
     }
-    return await applyInstall({ ...ctx, source, release, det, cli, childEnv, licence, previousSlot, previous, locator: locatorFor(tgz), installOpts, platform, testMode });
+    code = await applyInstall({ ...shared, licence, previousSlot, previous, locator: locatorFor(tgz), installOpts });
   } finally {
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
   }
+  if (code !== EXIT.OK) return code;
+  await runReminderModel(shared, { offer: true });
+  return report.finish(EXIT.OK);
 }
 
 async function applyInstall(ctx) {
@@ -647,7 +663,7 @@ async function applyInstall(ctx) {
   report.note(`Installed ${PACKAGE_NAME}@${release.version} into OpenClaw (${det.stateDir}).`);
   report.note(`Conversation access for capture and recall: enabled (${ALLOW_CONVERSATION}).`);
   report.note(gw.confirmed ? "The running Gateway picks the plugin up; if not, run `openclaw gateway restart`." : "The plugin becomes active on the next Gateway start (`openclaw gateway restart`).");
-  return report.finish(EXIT.OK);
+  return EXIT.OK;
 }
 
 function modeLabel(mode, values) {

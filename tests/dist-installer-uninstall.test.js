@@ -26,6 +26,9 @@ async function installedSandbox({ previousSlot = null, config = { [SLOT]: ID } }
   const baseDbPath = join(sb.home, ".openclaw", "memory", "lancedb-namespaced");
   mkdirSync(join(baseDbPath, "main"), { recursive: true });
   writeFileSync(join(baseDbPath, "main", "TEST-ONLY.lance"), "TEST ONLY rows\n");
+  const decisionModel = join(baseDbPath, "_local-decision", "TEST-ONLY.gguf");
+  mkdirSync(join(baseDbPath, "_local-decision"), { recursive: true });
+  writeFileSync(decisionModel, "TEST ONLY reminder model");
   const snap = await createSnapshot({ stateDir: sb.stateDir, baseDbPath, label: "pre-test" });
   const legacyTar = join(sb.stateDir, "memory", ".snapshots", "plur1bus-20260101-000000.tar.gz");
   writeFileSync(legacyTar, "TEST ONLY legacy tar");
@@ -40,12 +43,12 @@ async function installedSandbox({ previousSlot = null, config = { [SLOT]: ID } }
   mkdirSync(vault, { recursive: true });
   writeFileSync(join(vault, "note.md"), "# TEST ONLY\n");
   writeState(sb.stateDir, { previousSlot, installedVersion: "7.16.11", source: "tarball" });
-  return { sb, baseDbPath, snap, legacyTar, modelCache, vault, stateModels };
+  return { sb, baseDbPath, snap, legacyTar, modelCache, vault, stateModels, decisionModel };
 }
 
 describe("plugin installer: uninstall", () => {
   it("uninstall keeps the store and snapshots", async () => {
-    const { sb, baseDbPath, snap, legacyTar, modelCache } = await installedSandbox();
+    const { sb, baseDbPath, snap, legacyTar, modelCache, decisionModel } = await installedSandbox();
     const r = await run(sb, ["--uninstall", "--json"]);
     assert.equal(r.code, EXIT.OK, r.out);
     assert.deepEqual(mutating(sb.openclawCalls()), [["plugins", "uninstall", ID, "--force"]]);
@@ -54,6 +57,7 @@ describe("plugin installer: uninstall", () => {
     assert.ok(existsSync(snap.dir));
     assert.ok(existsSync(legacyTar));
     assert.ok(existsSync(join(modelCache, "model.onnx")));
+    assert.ok(existsSync(decisionModel));
     assert.match(r.stderr, /kept/i);
     const st = readState(sb.stateDir);
     assert.ok(st === null || (st.installedVersion === null && st.inProgress === undefined), JSON.stringify(st));
@@ -61,7 +65,7 @@ describe("plugin installer: uninstall", () => {
   });
 
   it("purge without --yes-delete-memories is refused non-interactively", async () => {
-    const { sb, baseDbPath, snap, legacyTar, modelCache, vault, stateModels } = await installedSandbox();
+    const { sb, baseDbPath, snap, legacyTar, modelCache, vault, stateModels, decisionModel } = await installedSandbox();
     const preRestore = `${baseDbPath}.pre-restore-20260101T000000Z`;
     mkdirSync(preRestore, { recursive: true });
     writeFileSync(join(preRestore, "old.lance"), "TEST ONLY");
@@ -86,6 +90,7 @@ describe("plugin installer: uninstall", () => {
     assert.equal(r3.code, EXIT.OK, r3.out);
     assert.deepEqual(mutating(sb.openclawCalls()), [["plugins", "uninstall", ID, "--force"]]);
     assert.equal(existsSync(baseDbPath), false);
+    assert.equal(existsSync(decisionModel), false);
     assert.equal(existsSync(snap.dir), false);
     assert.deepEqual((await listSnapshots({ stateDir: sb.stateDir })).map((s) => s.kind), ["legacy-tar"]);
     assert.ok(existsSync(legacyTar));

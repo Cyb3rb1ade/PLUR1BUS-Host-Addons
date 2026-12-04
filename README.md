@@ -41,6 +41,22 @@ On Windows append `-Host hermes` to the PowerShell one-liner. Every flag, exit c
 - **Allowed OpenClaw Embedding Adapters**: `plur1bus-embeddinggemma-2`, `plur1bus-openai`, `plur1bus-openai-compatible`, `plur1bus-e5-small`.
 - Existing installations are preserved as-is; switching requires deliberate re-embedding (~350 MB download for q8).
 
+### Local reminder detection on OpenClaw
+
+On a fresh interactive install, the installer can offer d1-2B or Kev-4B after
+verification. The default is to skip. If you have a TypeSafe key, the plugin
+can use Jev in automatic mode. The local model step requires a running Gateway
+with plugin 7.21.22 or newer and is available for OpenClaw.
+
+```sh
+curl -fsSL https://plur1bus.app/install-plugin.sh | sh -s -- --non-interactive --reminder-model d1-2b --accept-lfm-licence
+```
+
+Unattended installs and updates require an explicit `--reminder-model` choice.
+Use `kev-4b` for the Apache-2.0 model or `none` to skip. d1-2B uses the LFM Open
+License v1.0 and requires explicit acceptance. Details on licence terms, disk
+space and setup after installation are in the [distribution guide](docs/distribution.md#local-reminder-detection).
+
 ## Relation to the other repositories
 
 | Repository | Role |
