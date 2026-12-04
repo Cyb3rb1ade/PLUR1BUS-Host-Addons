@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { spawnSyncBounded as spawnSync } from "./helpers/run-sync.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -305,7 +305,8 @@ describe("install-plugin.sh", { skip: SKIP }, () => {
       assert.ok(c.installer());
       assert.ok(c.nodeCalls().length > 0 && c.nodeCalls().every((l) => l === "private"));
       const detected = await detectOpenclaw({ env: c.env });
-      assert.equal(detected.node.bin, c.privateNodePath);
+      // macOS resolves /var to /private/var behind the symlink; compare real paths.
+      assert.equal(realpathSync(detected.node.bin), realpathSync(c.privateNodePath));
       assert.equal(detected.node.version, process.versions.node);
     });
   }
