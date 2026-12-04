@@ -12,10 +12,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { spawnSyncBounded as spawnSync } from "./helpers/run-sync.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { detectOpenclaw } from "../scripts/dist/installer/detect.mjs";
 import { createInstallerSandbox, makeTestFeed } from "./helpers/installer-sandbox.js";
 import { makeTarGz } from "./helpers/ustar.js";
 import { generateTestKeyPair } from "./helpers/minisign-sign.js";
@@ -50,18 +51,21 @@ let script;
 
 /**
  * @param {{ pathNode?: "good"|"old"|"none", privateNode?: "good"|"old"|"none", openclaw?: boolean,
+ *   launcher?: "quoted"|"unquoted"|"escaped",
  *   feedPatch?: (feed: object) => void, badSignature?: boolean, channel?: string, feedUrl?: string,
  *   testFlag?: boolean, installerExit?: number, wslpath?: boolean }} [o]
  */
 function makeBootstrapCase(o = {}) {
-  const { pathNode = "good", privateNode = "good", openclaw = true, testFlag = true } = o;
+  const { pathNode = "good", privateNode = "good", openclaw = true, testFlag = true, launcher = "quoted" } = o;
   const sb = createInstallerSandbox();
   const root = sb.root;
   const bin = join(root, "bs-bin");
-  const ocBin = join(root, "oc", "bin");
-  const privDir = join(root, "oc", "tools", "node", "bin");
+  const toolsBin = join(root, "bs-tools");
+  const prefix = join(root, launcher === "escaped" ? "oc with spaces" : "oc");
+  const ocBin = join(prefix, "bin");
+  const privDir = join(prefix, "tools", "node", "bin");
   const feedDir = join(root, "feed");
-  for (const d of [bin, ocBin, privDir, feedDir]) mkdirSync(d, { recursive: true });
+  for (const d of [bin, toolsBin, ocBin, privDir, feedDir]) mkdirSync(d, { recursive: true });
 
   const nodeLog = join(root, "node-calls.log");
   const curlLog = join(root, "curl.log");
@@ -71,8 +75,27 @@ function makeBootstrapCase(o = {}) {
   const oldNode = (label) => `#!/bin/sh\nif [ "$1" = --version ]; then echo v22.1.0; exit 0; fi\nprintf '%s\\n' "${label}-old-used" >>"${nodeLog}"\nexit 97\n`;
   if (pathNode !== "none") writeFileSync(join(bin, "node"), pathNode === "good" ? goodNode("path") : oldNode("path"), { mode: 0o755 });
   if (privateNode !== "none") writeFileSync(join(privDir, "node"), privateNode === "good" ? goodNode("private") : oldNode("private"), { mode: 0o755 });
-  // install-cli.sh's wrapper shape (fact sheet step 1).
-  writeFileSync(join(ocBin, "openclaw"), `#!/bin/sh\nexec "${join(privDir, "node")}" "${join(sb.binDir, "openclaw-shim.mjs")}" "$@"\n`, { mode: 0o755 });
+  const privateNodePath = join(privDir, "node");
+  const entry = join(sb.binDir, "openclaw-shim.mjs");
+  const wrapper = join(ocBin, "openclaw");
+  if (launcher === "quoted") {
+    writeFileSync(wrapper, `#!/bin/sh\nexec "${privateNodePath}" "${entry}" "$@"\n`, { mode: 0o755 });
+  } else {
+    // Match OpenClaw's install-cli.sh and the WSL setup's symlink outside of the prefix.
+    const format = '#!/usr/bin/env bash\\nset -euo pipefail\\nexec %q %q "$@"\\n';
+    const r = spawnSync("bash", ["-c", 'printf "$1" "$2" "$3"', "bash", format, privateNodePath, entry], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(wrapper, r.stdout, { mode: 0o755 });
+    if (openclaw) symlinkSync(wrapper, join(bin, "openclaw"));
+  }
+  // Keep the host's Node and OpenClaw off PATH even when installed in /usr/bin.
+  for (const name of [
+    "bash", "cat", "cp", "cut", "dirname", "env", "grep", "gzip", "head", "mktemp", "mkdir", "mv", "openssl",
+    "readlink", "realpath", "rm", "sed", "sh", "sha256sum", "shasum", "sleep", "sysctl", "tar", "tr", "uname",
+  ]) {
+    const command = which(name);
+    if (command) symlinkSync(command, join(toolsBin, name));
+  }
   const realCurl = which("curl");
   writeFileSync(join(bin, "curl"), `#!/bin/sh\nfor a in "$@"; do case "$a" in *://*) printf '%s\\n' "$a" >>"${curlLog}" ;; esac; done\nif [ -n "\${CURL_BLOCK:-}" ]; then : >"\$CURL_BLOCK.started"; while [ ! -e "\$CURL_BLOCK" ]; do sleep 0.05; done; fi\nexec "${realCurl}" "$@"\n`, { mode: 0o755 });
 
@@ -107,7 +130,7 @@ function makeBootstrapCase(o = {}) {
   writeFileSync(join(feedDir, `${feed.channel}.json`), feedBytes);
   writeFileSync(join(feedDir, `${feed.channel}.json.minisig`), keys.sign(signed));
 
-  const PATH = [bin, ...(openclaw ? [ocBin] : []), "/usr/bin", "/bin"].join(":");
+  const PATH = [bin, ...(openclaw && launcher === "quoted" ? [ocBin] : []), toolsBin].join(":");
   const mark = join(root, "installer-ran.json");
   const env = {
     ...sb.env,
@@ -160,6 +183,7 @@ function makeBootstrapCase(o = {}) {
     },
     nodeLog,
     bin,
+    privateNodePath,
     nodeCalls() {
       return readFileSync(nodeLog, "utf8").split("\n").filter(Boolean);
     },
@@ -272,6 +296,43 @@ describe("install-plugin.sh", { skip: SKIP }, () => {
     assert.deepEqual(old.curlUrls(), []);
     assert.ok(!old.nodeCalls().some((l) => l.endsWith("-old-used")), "a too-old node never runs anything");
   });
+
+  for (const launcher of ["unquoted", "escaped"]) {
+    it(`uses private Node through the WSL symlink with ${launcher} launcher paths`, async () => {
+      const c = makeBootstrapCase({ pathNode: "none", launcher });
+      const r = c.run(["--json"]);
+      assert.equal(r.code, 0, r.out);
+      assert.ok(c.installer());
+      assert.ok(c.nodeCalls().length > 0 && c.nodeCalls().every((l) => l === "private"));
+      const detected = await detectOpenclaw({ env: c.env });
+      // macOS resolves /var to /private/var behind the symlink; compare real paths.
+      assert.equal(realpathSync(detected.node.bin), realpathSync(c.privateNodePath));
+      assert.equal(detected.node.version, process.versions.node);
+    });
+  }
+
+  it("finds private Node without running the OpenClaw launcher", () => {
+    const c = makeBootstrapCase({ pathNode: "none", launcher: "escaped" });
+    const wrapper = join(c.bin, "openclaw");
+    const mark = join(c.root, "launcher-ran");
+    const content = readFileSync(wrapper, "utf8").replace("set -euo pipefail\n", `set -euo pipefail\n: > "${mark}"\n`);
+    writeFileSync(wrapper, content);
+    const r = c.run([]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(existsSync(mark), false);
+  });
+
+  for (const privateNode of ["none", "old"]) {
+    it(`exits 3 with ${privateNode === "none" ? "no" : "an unsupported"} private Node and no Node on PATH`, () => {
+      const c = makeBootstrapCase({ pathNode: "none", privateNode, launcher: "unquoted" });
+      const r = c.run([]);
+      assert.equal(r.code, 3, r.out);
+      assert.match(r.stderr, /node-not-found: need Node >=24\.16\.0 <25 \|\| >=26\.1\.0 .*none on PATH/);
+      assert.deepEqual(c.curlUrls(), []);
+      assert.deepEqual(c.nodeCalls(), []);
+      assert.equal(c.installer(), null);
+    });
+  }
 
   it("inside WSL, file:// URLs of the Windows side (file:///D:/...) are read through wslpath (test flag only)", () => {
     // plugin-dist run 36514170524: install-plugin.ps1 -Target wsl:<d> hands the distro its Windows file:// feed URL,

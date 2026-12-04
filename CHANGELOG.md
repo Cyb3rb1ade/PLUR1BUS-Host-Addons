@@ -7,11 +7,19 @@ Installer installiert. Die Einträge von 0.1.0 stammen aus dem Abschnitt `[7.19.
 
 ## [Unreleased]
 
+### Hinzugefügt
+
 - Der OpenClaw-Installer bietet nach erfolgreicher Prüfung optional d1-2B oder
   Kev-4B für die Reminder-Erkennung an. `--reminder-model` wählt das Modell,
   `--accept-lfm-licence` bestätigt die Lizenz für d1-2B. Der laufende Gateway
   lädt und prüft das Modell. Fehler in diesem Schritt erscheinen im Text- und
   JSON-Bericht, die Plugin-Installation bleibt bestehen.
+
+### Behoben
+
+- Der OpenClaw-Installer unter Linux, macOS und WSL findet die private
+  Node-Laufzeit auch bei unquotierten Launcher-Pfaden und über Symlinks auf
+  Launcher in Installationspfaden mit Leerzeichen.
 
 ## [0.1.0] — unreleased
 

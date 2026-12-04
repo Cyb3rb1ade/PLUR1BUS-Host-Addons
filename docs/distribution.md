@@ -91,8 +91,10 @@ translated with `wslpath -a`.
 
 The bootstraps are thin. Each one:
 
-1. finds `openclaw`, and a Node within the plugin's engines range (`node` on
-   `PATH`, else the Node OpenClaw's own wrapper runs on);
+1. finds `openclaw` and checks `node --version` against the plugin's engines
+   range. On Linux and macOS, if `node` on `PATH` is missing or incompatible,
+   it reads the wrapper's literal Node path or looks for `tools/node/bin/node`
+   under the OpenClaw install prefix, following symlinks to the wrapper;
 2. downloads `{channel}.json` and `{channel}.json.minisig` into a private temp
    dir and **verifies the signature first**, with the minisign verifier
    (`scripts/dist/minisign.mjs`) inlined at release time and run by that Node;

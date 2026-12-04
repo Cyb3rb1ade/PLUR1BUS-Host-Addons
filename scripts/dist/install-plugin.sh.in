@@ -136,12 +136,15 @@ node_ok() {
   [ "$major" -ge 27 ]
 }
 
-# private_node <openclaw>: the Node OpenClaw itself runs on. install-cli.sh's wrapper is
-# `exec "<prefix>/tools/node/bin/node" "<entry.js>" "$@"`; a `#!/abs/node` shebang names it directly;
-# else <prefix>/tools/node/bin/node beside <prefix>/bin/openclaw.
+# private_node <openclaw>: check literal exec paths (including Bash printf %q's unquoted form)
+# and an absolute Node shebang. For escaped paths, look for the private Node beside the launcher,
+# following symlinks such as /usr/local/bin/openclaw. Never evaluate the wrapper.
 private_node() {
-  n=$(sed -n 's/^[[:space:]]*exec[[:space:]][[:space:]]*"\([^"]*\/node\)"[[:space:]][[:space:]]*"[^"]*".*/\1/p' "$1" 2>/dev/null | head -n 1) || n=
-  if [ -n "$n" ] && [ -x "$n" ]; then
+  n=$(sed -nE \
+    -e 's~^[[:blank:]]*exec[[:blank:]]+"([^"]*/node)"[[:blank:]]+"[^"]*".*~\1~p' \
+    -e 's~^[[:blank:]]*exec[[:blank:]]+((/[A-Za-z0-9_./:+@%=,-]*)?/node)[[:blank:]]+[^[:blank:]].*~\1~p' \
+    "$1" 2>/dev/null | head -n 1) || n=
+  if node_ok "$n"; then
     printf '%s\n' "$n"
     return 0
   fi
@@ -149,18 +152,21 @@ private_node() {
   case "$first" in
     '#!/'*/node)
       n=${first#'#!'}
-      if [ -x "$n" ]; then
+      if node_ok "$n"; then
         printf '%s\n' "$n"
         return 0
       fi
       ;;
   esac
   n="$(dirname "$1")/../tools/node/bin/node"
-  if [ -x "$n" ]; then
+  if node_ok "$n"; then
     printf '%s\n' "$n"
     return 0
   fi
-  return 1
+  launcher=$(realpath "$1" 2>/dev/null || readlink -f "$1" 2>/dev/null) || return 1
+  [ "$launcher" != "$1" ] || return 1
+  n="$(dirname "$launcher")/../tools/node/bin/node"
+  node_ok "$n" && printf '%s\n' "$n"
 }
 
 # sha256_tool <file>: lower-case hex without Node (the pinned Node is checked before any Node runs).
@@ -408,8 +414,7 @@ main() {
       node_ok "$node" || fail 1 "the pinned Node $node does not run"
     fi
   else
-    priv=$(private_node "$openclaw") || priv=
-    if [ -n "$priv" ] && node_ok "$priv"; then node=$priv; fi
+    node=$(private_node "$openclaw") || node=
   fi
   [ -n "$node" ] || fail 3 "node-not-found: need Node >=24.16.0 <25 || >=26.1.0 on PATH or OpenClaw's own Node (found: ${path_node:-none} on PATH)"
 
