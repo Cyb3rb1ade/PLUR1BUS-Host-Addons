@@ -5,6 +5,14 @@ Dieses Repository hat eine eigene Versionslinie (beginnend bei 0.1.0), unabhäng
 Installer installiert. Die Einträge von 0.1.0 stammen aus dem Abschnitt `[7.19.0]` des Plugin-Changelogs
 (HM1: Distribution für OpenClaw, HM2: Hermes-Hostmodus).
 
+## [Unreleased]
+
+### Behoben
+
+- Der OpenClaw-Installer unter Linux, macOS und WSL findet die private
+  Node-Laufzeit auch bei unquotierten Launcher-Pfaden und über Symlinks auf
+  Launcher in Installationspfaden mit Leerzeichen.
+
 ## [0.1.0] — unreleased
 
 ### Datenschutz (Installer)
