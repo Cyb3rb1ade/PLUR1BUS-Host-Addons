@@ -9,11 +9,10 @@
  * HOME → USERPROFILE → os.homedir(); the literal values "undefined" and "null"
  * count as unset. Config = OPENCLAW_CONFIG_PATH ?? <state>/openclaw.json.
  *
- * Node: the `node` OpenClaw itself runs on. install-cli.sh's wrapper is a
- * shell script `exec "<prefix>/tools/node/bin/node" "<entry.js>" "$@"` (fact
- * sheet step 1): the first quoted path of that exec line. A `#!/abs/node`
- * shebang names it directly; `#!/usr/bin/env node` (npm global) and Windows
- * `openclaw.cmd` fall back to `node` on PATH.
+ * Node: the `node` OpenClaw itself runs on. Read literal exec paths or an
+ * absolute Node shebang from the launcher. For install-cli.sh wrappers with
+ * escaped paths, look for `<prefix>/tools/node/bin/node` beside the launcher,
+ * following symlinks. `#!/usr/bin/env node` (npm global) can use Node on PATH.
  */
 
 import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -111,18 +110,31 @@ export function whichOnPath(name, { env, platform = process.platform }) {
   return null;
 }
 
-/** Read the node binary a launcher script execs, or null. */
+/** Locate the private Node without evaluating the launcher script. */
 export function nodeFromLauncher(bin) {
+  let launcher;
   let head;
   try {
-    head = readFileSync(realpathSync(bin)).subarray(0, 4096).toString("utf8");
+    launcher = realpathSync(bin);
+    head = readFileSync(launcher).subarray(0, 4096).toString("utf8");
   } catch {
     return null;
   }
-  const exec = /^\s*exec\s+"([^"]+)"\s+"[^"]+"/m.exec(head);
-  if (exec && /(^|[\\/])node(\.exe)?$/i.test(exec[1])) return exec[1];
+  const exec = /^[ \t]*exec[ \t]+(?:"([^"\r\n]+)"[ \t]+"[^"\r\n]+"|(\/[A-Za-z0-9_./:+@%=,-]+)[ \t]+\S)/m.exec(head);
+  const node = exec?.[1] ?? exec?.[2];
+  if (node && /(^|[\\/])node(\.exe)?$/i.test(node)) return node;
   const shebang = /^#!\s*(\S+)(?:\s+(\S+))?/.exec(head);
   if (shebang && !/\/env$/.test(shebang[1]) && /(^|\/)node$/.test(shebang[1])) return shebang[1];
+  for (const path of new Set([bin, launcher])) {
+    const beside = posix.join(posix.dirname(path), "..", "tools", "node", "bin", "node");
+    try {
+      if (!statSync(beside).isFile()) continue;
+      accessSync(beside, fsConstants.X_OK);
+      return beside;
+    } catch {
+      // Try the next location.
+    }
+  }
   return null;
 }
 
